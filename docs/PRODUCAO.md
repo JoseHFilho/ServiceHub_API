@@ -15,8 +15,9 @@ Instalações novas usam três identidades distintas:
 | `DB_MIGRATION_USERNAME` / `DB_MIGRATION_PASSWORD` | Dono do banco/schema e objetos; credenciais separadas do Flyway |
 | `DB_USERNAME` / `DB_PASSWORD` | DML da API, sem propriedade, CREATE ou privilégios administrativos |
 
-`scripts/prepare-env.ps1` gera segredos independentes, sem imprimir valores ou
-sobrescrever arquivos. O Compose traduz a identidade de migration para
+O Compose local gera segredos independentes em volumes específicos do projeto.
+O script `scripts/prepare-env.ps1` é opcional e cria um arquivo privado sem
+imprimir valores ou sobrescrever arquivos. O Compose traduz a identidade de migration para
 `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD`. Fora do Compose, forneça essas
 variáveis explicitamente e a URL JDBC correta. O datasource compartilhado
 continua sendo usado nos testes H2 quando não há credencial Flyway separada.
@@ -30,7 +31,8 @@ aplicação devem ser incluídas explicitamente na política de grants.
 
 Em `prod` com PostgreSQL, a aplicação recusa iniciar com conta administrativa,
 CREATE no schema, escrita no histórico Flyway ou identidade de runtime igual
-à de migrations. Não há provisionamento automático de ADMIN da aplicação.
+à de migrations. O primeiro ADMIN da aplicação pode ser provisionado por
+`ADMIN_EMAIL` e `ADMIN_PASSWORD` no ambiente privado do serviço.
 
 Para uma instalação existente: inventariar privilégios, ensaiar em uma cópia
 restaurada e revisar o plano com o operador antes de alterar permissões ou
@@ -106,9 +108,9 @@ docker compose -f compose.yaml -f compose.tls.yaml --env-file .env.tls config --
 docker compose -f compose.yaml -f compose.tls.yaml --env-file .env.tls up -d --build --wait
 ```
 
-Somente o host configurado é encaminhado à API; Origin de outro site é recusado.
-O contrato preparado é de mesma origem. Um frontend em domínio distinto exige
-allowlist explícita revisada nos dois lados, não wildcard. Nenhum CDN/proxy
+Somente o host configurado é encaminhado à API. Um frontend em domínio distinto
+deve constar em `CORS_ALLOWED_ORIGINS` e, se usar o Caddy, na configuração
+de origens do proxy. Nenhum CDN/proxy
 adicional é considerado confiável automaticamente. Os logs do proxy omitem
 headers e URI para evitar credenciais ou parâmetros sensíveis.
 
@@ -118,8 +120,8 @@ operador. O ensaio local não comprova esses itens.
 
 ## Mudanças de papel e histórico
 
-Não há endpoint REST/GraphQL para alterar papéis. A operação interna
-`RoleAdministrationService.changeRole` exige ADMIN e revalida o ator e o alvo
+O endpoint `PATCH /api/v1/users/{id}/role` usa a operação
+`RoleAdministrationService.changeRole`, que exige ADMIN e revalida o ator e o alvo
 sob locks ordenados. Qualquer mudança de papel é bloqueada enquanto o usuário
 participar de solicitações PENDING, ACCEPTED ou IN_PROGRESS, como cliente ou
 prestador. Não há cancelamento, exclusão ou transferência automática.
