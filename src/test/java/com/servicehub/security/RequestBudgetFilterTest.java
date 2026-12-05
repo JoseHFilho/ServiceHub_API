@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.*;
 @Tag("unit")
 class RequestBudgetFilterTest {
     private final RequestBudgetFilter filter = new RequestBudgetFilter(JsonMapper.builder().build(), 8192, 65536);
-    @ParameterizedTest @ValueSource(strings={"/api/auth/login", "/api/users"})
+    @ParameterizedTest @ValueSource(strings={"/api/auth/login", "/api/users", "/api/v1/auth/login", "/api/v1/auth/register"})
     void preservesExactPublicBodiesWithinBudget(String route) throws Exception {
         var request = new MockHttpServletRequest("POST", route); request.setContent(new byte[8192]);
         var read = new AtomicInteger();

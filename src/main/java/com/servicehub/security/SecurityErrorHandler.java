@@ -1,12 +1,12 @@
 package com.servicehub.security;
 
-import com.servicehub.exception.ApiError;
+import com.servicehub.exception.RestErrors;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -24,24 +24,24 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception)
             throws IOException {
         response.setHeader("WWW-Authenticate", "Bearer realm=\"ServiceHub\"");
-        write(request, response, 401, "Unauthorized", "Autenticação necessária ou credenciais inválidas.");
+        write(request, response, HttpStatus.UNAUTHORIZED, "unauthorized", "Autenticação necessária ou credenciais inválidas.");
     }
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response, AccessDeniedException exception)
             throws IOException {
-        write(request, response, 403, "Forbidden", "Acesso negado.");
+        write(request, response, HttpStatus.FORBIDDEN, "forbidden", "Acesso negado.");
     }
-    private void write(HttpServletRequest request, HttpServletResponse response, int status, String error, String message)
+    private void write(HttpServletRequest request, HttpServletResponse response, HttpStatus status, String type, String message)
             throws IOException {
-        response.setStatus(status);
-        response.setContentType("application/json");
-        response.setCharacterEncoding("UTF-8");
         if (request.getRequestURI().equals(request.getContextPath() + "/graphql")) {
-            String code = status == 401 ? "UNAUTHORIZED" : "FORBIDDEN";
+            response.setStatus(status.value());
+            response.setContentType("application/json");
+            response.setCharacterEncoding("UTF-8");
+            String code = status.name();
             mapper.writeValue(response.getOutputStream(), Map.of("errors", List.of(Map.of(
                     "message", message, "extensions", Map.of("classification", code, "code", code)))));
             return;
         }
-        mapper.writeValue(response.getOutputStream(), new ApiError(LocalDateTime.now(), status, error, message, request.getRequestURI()));
+        RestErrors.write(mapper, request, response, status, type, message);
     }
 }

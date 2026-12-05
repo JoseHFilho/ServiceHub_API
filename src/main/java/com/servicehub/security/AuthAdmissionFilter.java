@@ -1,13 +1,13 @@
 package com.servicehub.security;
 
-import com.servicehub.exception.ApiError;
+import com.servicehub.exception.RestErrors;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
 import java.sql.SQLException;
-import java.time.LocalDateTime;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
@@ -34,16 +34,16 @@ public class AuthAdmissionFilter extends OncePerRequestFilter {
             permit = limiter.admit(operation, request.getRemoteAddr(), email);
         } catch (AuthRateExceeded exception) {
             response.setHeader("Retry-After", Long.toString(exception.retryAfter));
-            reject(response, request, 429, "Too Many Requests", "Limite temporário excedido. Tente novamente mais tarde."); return;
+            RestErrors.write(json, request, response, HttpStatus.TOO_MANY_REQUESTS, "rate-limit",
+                    "Limite temporário excedido. Tente novamente mais tarde.");
+            return;
         } catch (SQLException exception) {
             response.setHeader("Retry-After", "1");
-            reject(response, request, 503, "Service Unavailable", "Autenticação temporariamente indisponível."); return;
+            RestErrors.write(json, request, response, HttpStatus.SERVICE_UNAVAILABLE, "service-unavailable",
+                    "Autenticação temporariamente indisponível.");
+            return;
         }
         try { chain.doFilter(request, response); }
         finally { try { permit.close(); } catch (Exception exception) { throw new ServletException("Falha ao encerrar admissão."); } }
-    }
-    private void reject(HttpServletResponse response, HttpServletRequest request, int status, String title, String message) throws IOException {
-        response.setStatus(status); response.setContentType("application/json"); response.setCharacterEncoding("UTF-8");
-        json.writeValue(response.getOutputStream(), new ApiError(LocalDateTime.now(), status, title, message, request.getRequestURI()));
     }
 }

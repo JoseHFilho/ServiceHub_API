@@ -13,7 +13,7 @@ import java.util.Optional;
 
 public interface ReviewRepository extends JpaRepository<Review, Long>, JpaSpecificationExecutor<Review> {
     @Override
-    @EntityGraph(attributePaths = {"request", "request.service"})
+    @EntityGraph(attributePaths = {"request", "request.service", "reviewer"})
     Page<Review> findAll(Specification<Review> spec, Pageable pageable);
     Optional<Review> findByRequestId(Long requestId);
     List<Review> findByReviewerId(Long reviewerId);

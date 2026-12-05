@@ -61,7 +61,7 @@ public class ServiceRequestController {
     public RequestResponse get(@Parameter(description = "Identificador positivo do recurso.", example = "1") @PathVariable @Positive Long id) { return service.get(id); }
 
     @PatchMapping("/{id}/status")
-    @Operation(summary = "Alterar estado da solicitação", description = "Prestador ou ADMIN avança PENDING → ACCEPTED → IN_PROGRESS → COMPLETED e pode cancelar qualquer estado aberto. Cliente só cancela PENDING/ACCEPTED. Estados finais e repetições retornam 409; ator sem autorização retorna 403.")
+    @Operation(summary = "Alterar estado da solicitação", description = "Prestador ou ADMIN avança PENDING → ACCEPTED → IN_PROGRESS → COMPLETED. Cliente, prestador ou ADMIN pode cancelar em PENDING ou ACCEPTED. Estados finais e repetições retornam 409; ator sem autorização retorna 403.")
     @ApiResponse(responseCode = "200", description = "Estado atualizado; participantes e preço preservados.")
     public RequestResponse changeStatus(@Parameter(description = "Identificador positivo do recurso.", example = "1") @PathVariable @Positive Long id,
             @io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(mediaType = "application/json", schema = @Schema(implementation = RequestStatusDTO.class),

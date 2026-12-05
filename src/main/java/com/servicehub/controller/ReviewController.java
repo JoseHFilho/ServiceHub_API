@@ -33,7 +33,7 @@ public class ReviewController {
     public ReviewController(ReviewService service) { this.service = service; }
 
     @PostMapping
-    @Operation(summary = "Avaliar solicitação concluída", description = "Somente o CLIENT da solicitação ou ADMIN representando esse cliente. Avaliador é derivado da solicitação, nota inteira de 1 a 5 e comentário simples até 2000 caracteres. Solicitação não concluída ou duplicada retorna 409.")
+    @Operation(summary = "Avaliar solicitação concluída", description = "Somente o CLIENT da solicitação ou ADMIN representando esse cliente. Avaliador é derivado da solicitação, nota inteira de 1 a 5 e comentário até 1000 caracteres. Solicitação não concluída ou duplicada retorna 409.")
     @ApiResponse(responseCode = "201", description = "Avaliação criada; Location informa sua URI.")
     public ResponseEntity<ReviewResponse> create(
             @io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(mediaType = "application/json", schema = @Schema(implementation = ReviewCreateDTO.class),

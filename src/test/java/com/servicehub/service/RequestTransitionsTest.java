@@ -1,7 +1,7 @@
 package com.servicehub.service;
 
 import com.servicehub.model.ServiceRequestStatus;
-import com.servicehub.exception.BusinessConflictException;
+import com.servicehub.exception.InvalidTransitionException;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,10 +16,11 @@ class RequestTransitionsTest {
     }
     @ParameterizedTest
     @MethodSource("edges")
-    void enforcesEveryEdgeIncludingFinalStates(ServiceRequestStatus from, ServiceRequestStatus to) {
+    void RN08EnforcesAll25PairsIncludingFinalStates(ServiceRequestStatus from, ServiceRequestStatus to) {
         var valid = Set.of("PENDING:ACCEPTED", "ACCEPTED:IN_PROGRESS", "IN_PROGRESS:COMPLETED",
-                "PENDING:CANCELLED", "ACCEPTED:CANCELLED", "IN_PROGRESS:CANCELLED");
+                "PENDING:CANCELLED", "ACCEPTED:CANCELLED");
         if (valid.contains(from + ":" + to)) assertThatCode(() -> RequestTransitions.require(from, to)).doesNotThrowAnyException();
-        else assertThatThrownBy(() -> RequestTransitions.require(from, to)).isInstanceOf(BusinessConflictException.class);
+        else assertThatThrownBy(() -> RequestTransitions.require(from, to))
+                .isInstanceOf(InvalidTransitionException.class).hasMessageContaining(from + " para " + to);
     }
 }

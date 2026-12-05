@@ -6,6 +6,8 @@ import com.servicehub.security.SecurityErrorHandler;
 import com.servicehub.security.CurrentUserJwtConverter;
 import com.servicehub.security.JwtProperties;
 import com.servicehub.security.JwtService;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,6 +27,8 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.server.resource.BearerTokenErrors;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.savedrequest.NullRequestCache;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @EnableMethodSecurity
@@ -43,13 +47,32 @@ public class SecurityConfig {
     }
 
     @Bean
+    UrlBasedCorsConfigurationSource corsConfigurationSource(
+            @Value("${CORS_ALLOWED_ORIGINS:http://localhost:5173}") String origins) {
+        var configuration = new CorsConfiguration();
+        configuration.setAllowedOrigins(java.util.Arrays.stream(origins.split(","))
+                .map(String::trim).filter(origin -> !origin.isEmpty()).toList());
+        if (configuration.getAllowedOrigins().contains("*")) {
+            throw new IllegalArgumentException("CORS_ALLOWED_ORIGINS deve conter origens explícitas.");
+        }
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Request-Id"));
+        configuration.setExposedHeaders(List.of("Location", "X-Request-Id"));
+        var source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+        return source;
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwt,
-            CurrentUserJwtConverter converter, SecurityErrorHandler errors, Environment environment) throws Exception {
+            CurrentUserJwtConverter converter, SecurityErrorHandler errors, Environment environment,
+            UrlBasedCorsConfigurationSource cors) throws Exception {
         boolean developmentDocs = environment.acceptsProfiles(Profiles.of("(dev | test) & !prod"));
         DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
         resolver.setAllowFormEncodedBodyParameter(false);
         resolver.setAllowUriQueryParameter(false);
         http
+                .cors(config -> config.configurationSource(cors))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
@@ -71,7 +94,18 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> {
                     authorize.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll();
                     authorize.requestMatchers(HttpMethod.GET, "/api/hello", "/api/status", "/api/csrf", "/actuator/health").permitAll()
-                            .requestMatchers(HttpMethod.POST, "/api/users", "/api/auth/login").permitAll();
+                            .requestMatchers(HttpMethod.GET, "/api/v1/info", "/api/v1/services", "/api/v1/services/{id}",
+                                    "/api/v1/services/{id}/reviews", "/api/v1/reviews/{id}",
+                                    "/docs", "/api-docs", "/api-docs.yaml", "/api-docs/**", "/swagger-ui/**").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/users", "/api/auth/login",
+                                    "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/v1/services").hasRole("PROVIDER")
+                            .requestMatchers(HttpMethod.POST, "/api/v1/service-requests", "/api/v1/service-requests/{id}/reviews")
+                                    .hasAnyRole("CLIENT", "PROVIDER")
+                            .requestMatchers(HttpMethod.GET, "/api/v1/users").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.DELETE, "/api/v1/users/{id}").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.PATCH, "/api/v1/users/{id}/role", "/api/v1/users/{id}/active").hasRole("ADMIN")
+                            .requestMatchers("/actuator/metrics", "/actuator/metrics/**", "/actuator/prometheus").hasRole("ADMIN");
                     authorize.requestMatchers("/graphql/schema", "/graphql/schema/**").denyAll();
                     if (developmentDocs) authorize.requestMatchers("/graphiql", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll();
                     else authorize.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").hasRole("ADMIN");

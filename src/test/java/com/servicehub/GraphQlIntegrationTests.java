@@ -175,11 +175,11 @@ class GraphQlIntegrationTests extends JwtTestSupport {
 
     @Test
     void administrativeDelegationMatchesRestPolicy() {
-        error(tester(admin).document("mutation{createService(input:{title:\"T\",price:\"10.00\",category:LIMPEZA}){id}}").execute(),"BAD_REQUEST");
-        execute(admin,"mutation($owner:ID!){createService(providerId:$owner,input:{title:\"T\",price:\"10.00\",category:LIMPEZA}){providerId}}",
+        error(tester(admin).document("mutation{createService(input:{title:\"Limpeza\",price:\"10.00\",category:LIMPEZA}){id}}").execute(),"BAD_REQUEST");
+        execute(admin,"mutation($owner:ID!){createService(providerId:$owner,input:{title:\"Limpeza\",price:\"10.00\",category:LIMPEZA}){providerId}}",
                 Map.of("owner",provider.getId().toString())).errors().verify()
                 .path("createService.providerId").entity(String.class).isEqualTo(provider.getId().toString());
-        error(execute(provider,"mutation($owner:ID!){createService(providerId:$owner,input:{title:\"T\",price:\"10.00\",category:LIMPEZA}){id}}",
+        error(execute(provider,"mutation($owner:ID!){createService(providerId:$owner,input:{title:\"Limpeza\",price:\"10.00\",category:LIMPEZA}){id}}",
                 Map.of("owner",otherProvider.getId().toString())),"FORBIDDEN");
         execute(admin,"mutation($service:ID!,$client:ID!){createRequest(clientId:$client,input:{serviceId:$service}){clientId totalPrice status}}",
                 Map.of("service",offering.getId().toString(),"client",client.getId().toString())).errors().verify()
@@ -251,12 +251,12 @@ class GraphQlIntegrationTests extends JwtTestSupport {
     }
 
     @ParameterizedTest @EnumSource(value=ServiceRequestStatus.class,names={"PENDING","ACCEPTED","IN_PROGRESS"})
-    void openRequestsBlockDeactivationAndCancellationUsesTheExistingActorPolicy(ServiceRequestStatus state) {
+    void openRequestsBlockDeactivationAndCancellationRequiresAnUnstartedOrder(ServiceRequestStatus state) {
         var request = requestRow(state,client);
         error(execute(provider,"mutation($id:ID!){deactivateService(id:$id){id}}",Map.of("id",offering.getId().toString())),"CONFLICT");
         if (state == ServiceRequestStatus.IN_PROGRESS) {
-            error(changeStatus(client,request.getId(),"CANCELLED"),"FORBIDDEN");
-            changeStatus(provider,request.getId(),"CANCELLED").errors().verify();
+            error(changeStatus(client,request.getId(),"CANCELLED"),"CONFLICT");
+            error(changeStatus(provider,request.getId(),"CANCELLED"),"CONFLICT");
         } else changeStatus(client,request.getId(),"CANCELLED").errors().verify();
         error(changeStatus(admin,request.getId(),"ACCEPTED"),"CONFLICT");
     }
@@ -299,7 +299,7 @@ class GraphQlIntegrationTests extends JwtTestSupport {
 
     @Test
     void validatesLongTextsSchedulesAndReadonlyIdentityFields() throws Exception {
-        var longComment = "x".repeat(2001);
+        var longComment = "x".repeat(1001);
         var request = requestRow(ServiceRequestStatus.COMPLETED,client);
         error(execute(client,"mutation($id:ID!,$comment:String!){createReview(input:{requestId:$id,rating:5,comment:$comment}){id}}",
                 Map.of("id",request.getId().toString(),"comment",longComment)),"BAD_REQUEST");
@@ -336,7 +336,7 @@ class GraphQlIntegrationTests extends JwtTestSupport {
         String token = token(provider);
         provider.setRole(UserRole.CLIENT); users.saveAndFlush(provider);
         var response = mvc.perform(post("/graphql").header("Authorization","Bearer " + token).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"query\":\"mutation{createService(input:{title:\\\"T\\\",price:\\\"1.00\\\",category:LIMPEZA}){id}}\"}")).andReturn();
+                .content("{\"query\":\"mutation{createService(input:{title:\\\"Limpeza\\\",price:\\\"1.00\\\",category:LIMPEZA}){id}}\"}")).andReturn();
         if (response.getRequest().isAsyncStarted()) response = mvc.perform(asyncDispatch(response)).andReturn();
         assertThat(response.getResponse().getStatus()).isEqualTo(200);
         assertThat(json.readTree(response.getResponse().getContentAsByteArray()).path("errors").get(0).path("extensions").path("code").asString()).isEqualTo("FORBIDDEN");

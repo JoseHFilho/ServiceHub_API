@@ -18,6 +18,9 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class JwtService implements JwtDecoder {
+    private static final Duration MAX_TTL = Duration.ofHours(24);
+    private static final Duration LEGACY_MAX_TTL = Duration.ofHours(1);
+
     private final NimbusJwtEncoder encoder;
     private final NimbusJwtDecoder decoder;
     private final Duration ttl;
@@ -30,8 +33,8 @@ public class JwtService implements JwtDecoder {
     public JwtService(JwtProperties properties, Clock clock) {
         byte[] key = properties.secretBytes();
         ttl = properties.getTtl();
-        if (ttl == null || ttl.compareTo(Duration.ofMinutes(1)) < 0 || ttl.compareTo(Duration.ofHours(1)) > 0) {
-            throw new IllegalStateException("JWT_TTL deve estar entre 1 minuto e 1 hora.");
+        if (ttl == null || ttl.compareTo(Duration.ofMinutes(1)) < 0 || ttl.compareTo(MAX_TTL) > 0) {
+            throw new IllegalStateException("JWT_TTL deve estar entre 1 minuto e 24 horas.");
         }
         issuer = properties.getIssuer();
         if (issuer == null || issuer.isBlank()) throw new IllegalStateException("JWT_ISSUER é obrigatório.");
@@ -46,12 +49,12 @@ public class JwtService implements JwtDecoder {
     }
 
     public Jwt generateToken(ServiceHubPrincipal principal) {
-        if (!principal.isEnabled() || principal.id() == null || principal.id() <= 0) {
+        if (!principal.isEnabled() || principal.id() == null || principal.id() <= 0 || !isEmail(principal.getUsername())) {
             throw new BadCredentialsException("Credenciais inválidas.");
         }
         Instant now = clock.instant();
         var roles = principal.getAuthorities().stream().map(authority -> authority.getAuthority().substring(5)).toList();
-        var claims = JwtClaimsSet.builder().issuer(issuer).subject(principal.id().toString())
+        var claims = JwtClaimsSet.builder().issuer(issuer).subject(principal.getUsername()).claim("uid", principal.id())
                 .issuedAt(now).expiresAt(now.plus(ttl)).claim("roles", roles).claim("cv", principal.credentialVersion()).build();
         return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).type("JWT").build(), claims));
     }
@@ -63,11 +66,21 @@ public class JwtService implements JwtDecoder {
     }
 
     public long userId(Jwt jwt) {
-        try { return Long.parseLong(jwt.getSubject()); }
-        catch (RuntimeException exception) { throw new BadJwtException("Token inválido."); }
+        Object uid = jwt.getClaims().get("uid");
+        if ((uid instanceof Long || uid instanceof Integer) && ((Number) uid).longValue() > 0) {
+            return ((Number) uid).longValue();
+        }
+        if (isLegacy(jwt)) {
+            try {
+                return Long.parseLong(jwt.getSubject());
+            } catch (NumberFormatException exception) {
+                throw new BadJwtException("Token inválido.");
+            }
+        }
+        throw new BadJwtException("Token inválido.");
     }
     public long credentialVersion(Jwt jwt) {
-        if(!jwt.getClaims().containsKey("cv")) return 0;
+        if (isLegacy(jwt) && !jwt.getClaims().containsKey("cv")) return 0;
         Object value=jwt.getClaims().get("cv");
         if((value instanceof Long || value instanceof Integer) && ((Number)value).longValue()>=0) return ((Number)value).longValue();
         throw new BadJwtException("Token inválido.");
@@ -79,16 +92,26 @@ public class JwtService implements JwtDecoder {
             Instant issued = jwt.getIssuedAt();
             Instant expires = jwt.getExpiresAt();
             Object roles = jwt.getClaims().get("roles");
-            if (!"JWT".equals(jwt.getHeaders().get("typ")) || jwt.getSubject() == null
-                    || !jwt.getSubject().matches("[1-9][0-9]{0,18}") || userId(jwt) <= 0
+            boolean legacy = isLegacy(jwt);
+            if (!"JWT".equals(jwt.getHeaders().get("typ")) || (!legacy && !isEmail(jwt.getSubject())) || userId(jwt) <= 0
                     || issued == null || expires == null || !expires.isAfter(issued)
                     || !expires.isAfter(clock.instant()) || issued.isAfter(clock.instant().plusSeconds(30))
-                    || Duration.between(issued, expires).compareTo(Duration.ofHours(1)) > 0
+                    || Duration.between(issued, expires).compareTo(legacy ? LEGACY_MAX_TTL : MAX_TTL) > 0
                     || !(roles instanceof List<?> values) || values.size() != 1
                     || !(values.getFirst() instanceof String role)) return invalidClaims();
             UserRole.valueOf(role);
             return OAuth2TokenValidatorResult.success();
         } catch (RuntimeException exception) { return invalidClaims(); }
+    }
+
+    private boolean isLegacy(Jwt jwt) {
+        // Existing signed tokens can finish their original, shorter lifetime.
+        String subject = jwt.getSubject();
+        return !jwt.getClaims().containsKey("uid") && subject != null && subject.matches("[1-9][0-9]{0,18}");
+    }
+
+    private boolean isEmail(String value) {
+        return value != null && value.length() <= 255 && value.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     }
 
     private OAuth2TokenValidatorResult invalidClaims() {

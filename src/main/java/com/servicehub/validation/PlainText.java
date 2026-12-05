@@ -11,11 +11,19 @@ import java.lang.annotation.*;
 @Constraint(validatedBy = PlainText.Validator.class)
 public @interface PlainText {
     String message() default "Informe texto simples, sem marcação ou caracteres de controle.";
+    boolean allowMarkup() default false;
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
     class Validator implements ConstraintValidator<PlainText, String> {
+        private boolean allowMarkup;
+
+        @Override
+        public void initialize(PlainText constraint) {
+            allowMarkup = constraint.allowMarkup();
+        }
+
         public boolean isValid(String value, ConstraintValidatorContext context) {
-            return value == null || value.chars().noneMatch(c -> c == '<' || c == '>'
+            return value == null || value.chars().noneMatch(c -> (!allowMarkup && (c == '<' || c == '>'))
                     || (Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'));
         }
     }

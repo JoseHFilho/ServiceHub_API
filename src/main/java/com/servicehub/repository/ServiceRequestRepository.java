@@ -17,7 +17,7 @@ import java.util.Collection;
 
 public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, Long>, JpaSpecificationExecutor<ServiceRequest> {
     @Override
-    @EntityGraph(attributePaths = {"service", "service.provider"})
+    @EntityGraph(attributePaths = {"service", "service.provider", "client"})
     Page<ServiceRequest> findAll(Specification<ServiceRequest> spec, Pageable pageable);
     interface Participants {
         Long getServiceId();

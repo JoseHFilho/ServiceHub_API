@@ -69,7 +69,8 @@ class UserControllerIntegrationTests extends com.servicehub.JwtTestSupport {
 
         mockMvc.perform(get("/api/users"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].email").value("maria@servicehub.com"));
+                .andExpect(jsonPath("$[?(@.id == %d)].email", savedUser.getId())
+                        .value(org.hamcrest.Matchers.contains("maria@servicehub.com")));
 
         mockMvc.perform(put("/api/users/{id}", savedUser.getId())
                         .contentType(MediaType.APPLICATION_JSON)

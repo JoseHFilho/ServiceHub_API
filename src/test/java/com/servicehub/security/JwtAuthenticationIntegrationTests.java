@@ -55,7 +55,8 @@ class JwtAuthenticationIntegrationTests extends JwtTestSupport {
         assertThat(response.getCookies()).isEmpty();
         String token = JsonPath.read(response.getContentAsString(), "$.accessToken");
         var claims = jwtService.decode(token);
-        assertThat(claims.getSubject()).isEqualTo(user.getId().toString());
+        assertThat(claims.getSubject()).isEqualTo(user.getEmail());
+        assertThat(jwtService.userId(claims)).isEqualTo(user.getId());
         assertThat(claims.getClaimAsStringList("roles")).containsExactly(role.name());
         mvc.perform(get("/api/users/{id}", user.getId()).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
@@ -146,7 +147,7 @@ class JwtAuthenticationIntegrationTests extends JwtTestSupport {
 
     @Test
     void documentsJwtLoginAndAuthorizeWithoutBasicOrCsrfAuthentication() throws Exception {
-        String document = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String document = mvc.perform(get("/api-docs")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat((String) JsonPath.read(document, "$.components.securitySchemes.bearerAuth.scheme")).isEqualTo("bearer");
         assertThat((String) JsonPath.read(document, "$.components.securitySchemes.bearerAuth.bearerFormat")).isEqualTo("JWT");
         java.util.Map<?, ?> schemes = JsonPath.read(document, "$.components.securitySchemes");

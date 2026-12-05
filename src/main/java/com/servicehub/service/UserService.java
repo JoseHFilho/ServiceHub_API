@@ -7,10 +7,15 @@ import com.servicehub.model.ServiceRequestStatus;
 import com.servicehub.model.User;
 import com.servicehub.model.dto.UserDTO;
 import com.servicehub.model.dto.UserPatchDTO;
+import com.servicehub.model.dto.UserProfileDTO;
+import com.servicehub.model.dto.UserRegistrationDTO;
 import com.servicehub.model.dto.ProviderResponse;
 import com.servicehub.model.dto.PageResponse;
 import com.servicehub.model.UserRole;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import java.sql.SQLException;
 import java.util.Collection;
 import java.util.Map;
 import java.util.function.Function;
@@ -22,6 +27,7 @@ import com.servicehub.security.PasswordHashService;
 import com.servicehub.security.AccessPolicy;
 import com.servicehub.validation.InputNormalizer;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.annotation.Validated;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -53,11 +59,26 @@ public class UserService {
     @PreAuthorize("permitAll()")
     public User createUser(@Valid @NotNull UserDTO dto) {
         requireDto(dto);
-        requireText(dto.getFullName(), "O nome completo é obrigatório.");
-        requireText(dto.getEmail(), "O e-mail é obrigatório.");
+        return createUser(dto.getFullName(), dto.getEmail(), dto.getPassword(), UserRole.CLIENT);
+    }
 
-        String fullName = InputNormalizer.name(dto.getFullName());
-        String email = normalizeEmail(dto.getEmail());
+    @PreAuthorize("permitAll()")
+    public User register(@Valid @NotNull UserRegistrationDTO dto) {
+        return createUser(dto.fullName(), dto.email(), dto.password(), UserRole.valueOf(dto.role().name()));
+    }
+
+    boolean createFirstAdmin(UserDTO dto) {
+        if (userRepository.countByRoleAndActiveTrue(UserRole.ADMIN) != 0) return false;
+        createUser(dto.getFullName(), dto.getEmail(), dto.getPassword(), UserRole.ADMIN);
+        return true;
+    }
+
+    private User createUser(String nameInput, String emailInput, String password, UserRole role) {
+        requireText(nameInput, "O nome completo é obrigatório.");
+        requireText(emailInput, "O e-mail é obrigatório.");
+
+        String fullName = InputNormalizer.name(nameInput);
+        String email = normalizeEmail(emailInput);
         validateUserFields(fullName, email);
         if (userRepository.existsByEmail(email)) {
             throw new EmailAlreadyExistsException("E-mail já cadastrado.");
@@ -66,16 +87,47 @@ public class UserService {
         User user = new User();
         user.setFullName(fullName);
         user.setEmail(email);
-        user.setPasswordHash(passwordHashService.hash(dto.getPassword()));
-        return userRepository.save(user);
+        user.setRole(role);
+        user.setPasswordHash(passwordHashService.hash(password));
+        try {
+            return userRepository.save(user);
+        } catch (DataIntegrityViolationException exception) {
+            // An insert racing the uniqueness check is still a duplicate registration.
+            if (exception.getMostSpecificCause() instanceof SQLException sql && "23505".equals(sql.getSQLState())) {
+                throw new EmailAlreadyExistsException("E-mail já cadastrado.");
+            }
+            throw exception;
+        }
     }
 
     @Transactional(readOnly = true)
     @PreAuthorize("@access.canAccessUser(#id)")
     public User findById(Long id) {
         access.requireUser(id);
+        return findById(id, false);
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("@access.canAccessUser(#id)")
+    public User findProfile(Long id) {
+        access.requireUser(id);
+        return findById(id, access.isAdmin());
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("isAuthenticated()")
+    public User findCurrentUser() {
+        access.requireAuthenticated();
+        Long id = access.currentUserId();
+        if (id == null) throw new BadCredentialsException("Credenciais inválidas.");
         return userRepository.findById(id)
-                .filter(User::isActive)
+                .filter(user -> user.isActive() && user.getCredentialVersion() == access.currentCredentialVersion())
+                .orElseThrow(() -> new BadCredentialsException("Credenciais inválidas."));
+    }
+
+    private User findById(Long id, boolean includeInactive) {
+        return userRepository.findById(id)
+                .filter(user -> includeInactive || user.isActive())
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado: " + id));
     }
 
@@ -84,6 +136,24 @@ public class UserService {
     public List<User> findAll() {
         access.requireAdmin();
         return userRepository.findAllByActiveTrue();
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasRole('ADMIN')")
+    public Page<User> findAll(Pageable pageable) {
+        access.requireAdmin();
+        return userRepository.findAll(pageable);
+    }
+
+    @PreAuthorize("@access.canAccessUser(#id)")
+    public User updateProfile(Long id, @Valid @NotNull UserProfileDTO profile) {
+        access.requireUser(id);
+        User user = findForUpdate(id, access.isAdmin());
+        user.setFullName(profile.fullName());
+        user.setPhone(profile.phone());
+        user.setBio(InputNormalizer.escapeHtml(profile.bio()));
+        user.setAvatarUrl(profile.avatarUrl());
+        return userRepository.saveAndFlush(user);
     }
 
     @PreAuthorize("@access.canAccessUser(#id)")
@@ -135,6 +205,13 @@ public class UserService {
     public void deleteUser(Long id) {
         access.requireUser(id);
         User user = findForUpdate(id);
+        if (user.getRole() == UserRole.ADMIN) {
+            throw new BusinessConflictException("Um administrador deve ser desativado por outro administrador.");
+        }
+        deactivate(user, id);
+    }
+
+    void deactivate(User user, Long id) {
         if (serviceRequestRepository.hasOpenRequestsForUser(id, ServiceRequestStatus.openStatuses())) {
             throw new BusinessConflictException("Usuário possui solicitações em andamento.");
         }
@@ -142,6 +219,7 @@ public class UserService {
         offerings.forEach(offering -> offering.setActive(false));
         serviceOfferingRepository.saveAll(offerings);
         user.setActive(false);
+        user.setCredentialVersion(Math.incrementExact(user.getCredentialVersion()));
         userRepository.save(user);
     }
 
@@ -150,10 +228,14 @@ public class UserService {
     }
 
     private User findForUpdate(Long id) {
-        User user = userRepository.findLockedById(id).filter(User::isActive)
+        return findForUpdate(id, false);
+    }
+
+    private User findForUpdate(Long id, boolean includeInactive) {
+        User user = userRepository.findLockedById(id).filter(candidate -> includeInactive || candidate.isActive())
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado: " + id));
-        if(id.equals(access.currentUserId()) && user.getCredentialVersion()!=access.currentCredentialVersion()) {
-            throw new org.springframework.security.authentication.BadCredentialsException("Credenciais inválidas.");
+        if (id.equals(access.currentUserId()) && user.getCredentialVersion() != access.currentCredentialVersion()) {
+            throw new BadCredentialsException("Credenciais inválidas.");
         }
         return user;
     }
