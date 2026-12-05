@@ -9,5 +9,6 @@
 !src/**
 !docker/
 !docker/Healthcheck.java
+!docker/entrypoint.sh
 !docker/postgres/
 !docker/postgres/*.sh
