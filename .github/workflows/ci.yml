@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Java 25 e PostgreSQL 16
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Testar com Maven e Testcontainers
+        run: sh ./mvnw -B -ntp -Ptestcontainers -Dpostgres.version=16 clean verify
+      - name: Conferir as duas suítes nos relatórios do Maven
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          counters = ('tests', 'failures', 'errors', 'skipped')
+          for directory, suite in [('surefire', 'Suíte padrão'), ('failsafe', 'PostgreSQL 16')]:
+              reports = Path(f'target/{directory}-reports').glob('TEST-*.xml')
+              totals = dict.fromkeys(counters, 0)
+              for report in reports:
+                  attributes = ElementTree.parse(report).getroot().attrib
+                  for counter in counters:
+                      totals[counter] += int(attributes[counter])
+              print(suite, totals)
+              if totals['tests'] <= totals['skipped'] or totals['failures'] or totals['errors']:
+                  raise SystemExit(f'Execução incompleta ou com falha: {suite}')
+          PY
+      - name: Salvar relatórios de teste
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorios-maven
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+            target/site/jacoco/
