@@ -55,7 +55,9 @@ class AuthAdmissionWebTests extends JwtTestSupport {
         mvc.perform(post("/api/services").contentType("application/json").content("x".repeat(98304))).andExpect(status().isUnauthorized());
     }
 
-    @Test void rateLimitAppliesToV1RegistrationAndReturnsProblemDetail() throws Exception {
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void rateLimitAppliesToV1RegistrationAndReturnsProblemDetail() throws Exception {
         var first = Map.of("fullName", "Pessoa Teste", "email", email(), "password", "Senha123", "role", "PROVIDER");
         var second = Map.of("fullName", "Pessoa Teste", "email", email(), "password", "Senha123", "role", "CLIENT");
         String route = "/api/v1/auth/register";

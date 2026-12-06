@@ -16,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -45,6 +46,10 @@ public class GlobalExceptionHandler {
     public ResponseEntity<?> handleMethodValidation(HandlerMethodValidationException exception, HttpServletRequest request) {
         if (exception.isForReturnValue()) return unexpectedError(request, exception);
         var errors = exception.getParameterValidationResults().stream().flatMap(result -> {
+            if (result instanceof ParameterErrors nested && nested.hasFieldErrors()) {
+                return nested.getFieldErrors().stream()
+                        .map(error -> new FieldError(error.getField(), error.getDefaultMessage()));
+            }
             String field = result.getMethodParameter().getParameterName();
             return result.getResolvableErrors().stream().map(error -> new FieldError(field, error.getDefaultMessage()));
         }).toList();
@@ -151,6 +156,7 @@ public class GlobalExceptionHandler {
     }
 
     private String formatMessage(Class<?> expectedType) {
+        if (expectedType == Boolean.class || expectedType == boolean.class) return "Informe true ou false.";
         if (expectedType != null && expectedType.isEnum()) {
             return "Valores aceitos: " + String.join(", ", Arrays.stream(expectedType.getEnumConstants())
                     .map(value -> ((Enum<?>) value).name()).toList()) + ".";
