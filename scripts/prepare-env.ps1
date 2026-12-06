@@ -1,8 +1,8 @@
 #Requires -Version 7.2
 param(
     [string]$Path = (Join-Path (Split-Path $PSScriptRoot -Parent) '.env'),
-    [ValidateSet('15','16')][string]$PostgresVersion = '15',
-    [ValidateRange(0,65535)][int]$ApiPort = 8080,
+    [ValidateSet('15','16')][string]$PostgresVersion = '16',
+    [ValidateRange(0,65535)][int]$ApiPort = 8090,
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{2,62}$')][string]$ProjectName = 'servicehub-stack',
     [string]$ImageName = 'servicehub-api:java25'
 )
@@ -31,8 +31,9 @@ API_PORT=$ApiPort
 SERVER_PORT=8080
 POSTGRES_PORT=55433
 JWT_SECRET=$jwt
-JWT_TTL=15m
+JWT_TTL=24h
 JWT_ISSUER=servicehub-api
+CORS_ALLOWED_ORIGINS=http://localhost:5173
 "@
 [IO.File]::WriteAllText($target,$contents,[Text.UTF8Encoding]::new($false))
 Write-Output "Arquivo de ambiente criado em $target. Segredos não foram exibidos."

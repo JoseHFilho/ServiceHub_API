@@ -11,18 +11,26 @@ public record UserResponse(
         @Schema(description = "Identificador gerado pelo banco", example = "1") Long id,
         @Schema(description = "Nome completo", example = "Maria Silva") String fullName,
         @Schema(description = "E-mail normalizado", example = "maria@servicehub.com") String email,
+        @Schema(description = "Papel do usuário", example = "CLIENT") UserRole role,
+        String phone,
+        String bio,
+        String avatarUrl,
+        @Schema(description = "Usuário ativo", example = "true") boolean active,
         @Schema(description = "Data e hora de criação", example = "2026-09-22T10:00:00") LocalDateTime createdAt,
-        @Schema(description = "Papel do usuário, não editável por este DTO", example = "CLIENT") UserRole role,
-        @Schema(description = "Usuário ativo", example = "true") boolean active
+        @Schema(description = "Data e hora da última alteração", example = "2026-09-22T10:00:00") LocalDateTime updatedAt
 ) {
     public static UserResponse from(User user) {
         return new UserResponse(
                 user.getId(),
                 user.getFullName(),
                 user.getEmail(),
-                user.getCreatedAt(),
                 user.getRole(),
-                user.isActive()
+                user.getPhone(),
+                user.getBio(),
+                user.getAvatarUrl(),
+                user.isActive(),
+                user.getCreatedAt(),
+                user.getUpdatedAt()
         );
     }
 }

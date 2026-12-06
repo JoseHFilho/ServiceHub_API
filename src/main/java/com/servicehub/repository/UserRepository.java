@@ -29,6 +29,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findLockedById(@Param("id") Long id);
     Optional<User> findByEmail(String email);
     boolean existsByEmail(String email);
+    long countByRoleAndActiveTrue(UserRole role);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

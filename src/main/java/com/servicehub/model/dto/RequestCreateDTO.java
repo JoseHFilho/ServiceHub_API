@@ -9,8 +9,9 @@ import java.time.LocalDateTime;
 @Schema(description = "Cliente e preço vêm do servidor. O estado inicial é sempre PENDING.")
 public record RequestCreateDTO(
         @NotNull @Positive @Schema(example = "1") Long serviceId,
-        @FutureOrPresent @Schema(description = "Horário local opcional, presente ou futuro", example = "2027-01-10T09:00:00") LocalDateTime scheduledAt,
-        @Size(max = 5000) @PlainText @Schema(example = "Preferência pelo período da manhã") String notes
+        @Future @Schema(description = "Horário local opcional, no futuro", example = "2027-01-10T09:00:00") LocalDateTime scheduledAt,
+        @Size(max = 1000) @PlainText(allowMarkup = true, message = "Informe texto sem caracteres de controle.")
+        @Schema(example = "Preferência pelo período da manhã") String notes
 ) {
     public RequestCreateDTO { notes = InputNormalizer.text(notes); }
 }

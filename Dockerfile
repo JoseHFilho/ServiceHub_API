@@ -21,8 +21,9 @@ RUN groupadd --gid 10001 servicehub && useradd --uid 10001 --gid 10001 --no-crea
 WORKDIR /opt/servicehub
 COPY --from=build --chown=10001:10001 /workspace/target/servicehub-api-0.0.1-SNAPSHOT.jar app.jar
 COPY --from=build --chown=10001:10001 /tmp/health/ health/
-ENV SPRING_PROFILES_ACTIVE=prod SERVER_PORT=8080
+COPY --chmod=0755 docker/entrypoint.sh entrypoint.sh
+ENV SPRING_PROFILES_ACTIVE=prod SERVER_PORT=8080 TZ=America/Sao_Paulo
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 CMD ["java", "-Xms8m", "-Xmx32m", "-cp", "/opt/servicehub/health", "Healthcheck"]
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=65.0", "-jar", "/opt/servicehub/app.jar"]
+ENTRYPOINT ["/opt/servicehub/entrypoint.sh"]

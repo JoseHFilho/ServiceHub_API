@@ -9,7 +9,8 @@ import jakarta.validation.constraints.*;
 public record ReviewCreateDTO(
         @NotNull @Positive @Schema(example = "1") Long requestId,
         @NotNull @Min(1) @Max(5) @Schema(example = "5") Integer rating,
-        @Size(max = 2000) @PlainText @Schema(example = "Serviço realizado conforme combinado.") String comment
+        @Size(max = 1000) @PlainText(allowMarkup = true, message = "Informe texto sem caracteres de controle.")
+        @Schema(example = "Serviço realizado conforme combinado.") String comment
 ) {
     public ReviewCreateDTO { comment = InputNormalizer.text(comment); }
 }

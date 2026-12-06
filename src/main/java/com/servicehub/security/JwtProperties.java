@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("servicehub.jwt")
 public class JwtProperties {
     private String secret;
-    private Duration ttl = Duration.ofMinutes(15);
+    private Duration ttl = Duration.ofHours(24);
     private String issuer = "servicehub-api";
     public String getSecret() { return secret; }
     public void setSecret(String secret) { this.secret = secret; }

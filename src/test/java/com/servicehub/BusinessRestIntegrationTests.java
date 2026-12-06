@@ -32,6 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @org.junit.jupiter.api.Tag("web")
 class BusinessRestIntegrationTests extends JwtTestSupport {
     private static final String HASH = new PasswordHashService().hash("senha123");
+    private static final String CATALOG = "/api/v1/services";
+    private static final String ORDERS = "/api/v1/service-requests";
     @Autowired WebApplicationContext context;
     @Autowired UserRepository users;
     @Autowired ServiceOfferingRepository offerings;
@@ -175,7 +177,7 @@ class BusinessRestIntegrationTests extends JwtTestSupport {
         return Stream.of(Arguments.of("title", ""), Arguments.of("title", " ".repeat(5)), Arguments.of("title", "x".repeat(151)),
                 Arguments.of("title", "<b>HTML</b>"), Arguments.of("price", 0), Arguments.of("price", -1),
                 Arguments.of("price", "1.234"), Arguments.of("price", "100000000"), Arguments.of("category", "INVALID"),
-                Arguments.of("description", "x".repeat(5001)), Arguments.of("description", "<script>alert(1)</script>"));
+                Arguments.of("description", "x".repeat(2001)));
     }
     @ParameterizedTest @MethodSource("invalidServices")
     void validatesServiceInputBeforePersisting(String field, Object value) throws Exception {
@@ -195,7 +197,7 @@ class BusinessRestIntegrationTests extends JwtTestSupport {
     void emptyPatchAndInvalidNotesAndSchedulesAreRejected() throws Exception {
         mvc.perform(body(patch("/api/services/" + offering.getId()).with(as(provider)), Map.of())).andExpect(status().isBadRequest());
         mvc.perform(body(patch("/api/services/" + offering.getId()).with(as(provider)), Map.of("price", 0))).andExpect(status().isBadRequest());
-        for (var extra : List.of(Map.of("notes", "x".repeat(5001)), Map.of("notes", "<b>privado</b>"), Map.of("scheduledAt", "2000-01-01T10:00:00"))) {
+        for (var extra : List.of(Map.of("notes", "x".repeat(1001)), Map.of("scheduledAt", "2000-01-01T10:00:00"))) {
             var payload = new HashMap<String, Object>(extra); payload.put("serviceId", offering.getId());
             mvc.perform(body(post("/api/requests").with(as(client)), payload)).andExpect(status().isBadRequest());
         }
@@ -272,10 +274,10 @@ class BusinessRestIntegrationTests extends JwtTestSupport {
     void cancellationDependsOnStateAndActor(ServiceRequestStatus state) throws Exception {
         var request = requestRow(state, client);
         mvc.perform(body(patch("/api/requests/" + request.getId() + "/status").with(as(client)), Map.of("status", "CANCELLED")))
-                .andExpect(state == ServiceRequestStatus.IN_PROGRESS ? status().isForbidden() : status().isOk());
+                .andExpect(state == ServiceRequestStatus.IN_PROGRESS ? status().isConflict() : status().isOk());
         if (state == ServiceRequestStatus.IN_PROGRESS)
             mvc.perform(body(patch("/api/requests/" + request.getId() + "/status").with(as(provider)), Map.of("status", "CANCELLED")))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isConflict());
         mvc.perform(body(patch("/api/requests/" + request.getId() + "/status").with(as(admin)), Map.of("status", "ACCEPTED"))).andExpect(status().isConflict());
     }
 
@@ -326,8 +328,8 @@ class BusinessRestIntegrationTests extends JwtTestSupport {
 
     static Stream<Arguments> invalidReviews() {
         return Stream.of(Arguments.of("rating", 0), Arguments.of("rating", 6), Arguments.of("rating", -1),
-                Arguments.of("rating", 1.5), Arguments.of("rating", "bad"), Arguments.of("comment", "x".repeat(2001)),
-                Arguments.of("comment", "<script>x</script>"), Arguments.of("requestId", 0), Arguments.of("requestId", 1.5));
+                Arguments.of("rating", 1.5), Arguments.of("rating", "bad"), Arguments.of("comment", "x".repeat(1001)),
+                Arguments.of("requestId", 0), Arguments.of("requestId", 1.5));
     }
     @ParameterizedTest @MethodSource("invalidReviews")
     void validatesReviewPayloadWithoutTruncatingFractionalNumbers(String field, Object value) throws Exception {
@@ -338,8 +340,205 @@ class BusinessRestIntegrationTests extends JwtTestSupport {
     }
 
     @Test
+    void RN04V1PublishesOnlyForAuthenticatedProvider() throws Exception {
+        var payload = servicePayload();
+        payload.put("providerId", otherProvider.getId());
+        payload.put("active", false);
+        mvc.perform(body(post(CATALOG), payload)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.type").value("urn:servicehub:problem:unauthorized"));
+        mvc.perform(body(post(CATALOG).with(as(client)), payload)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value("urn:servicehub:problem:forbidden"));
+        mvc.perform(body(post(CATALOG).with(as(admin)).param("providerId", provider.getId().toString()), payload))
+                .andExpect(status().isForbidden());
+        var result = mvc.perform(body(post(CATALOG).with(as(provider)), payload)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.providerId").value(provider.getId()))
+                .andExpect(jsonPath("$.active").value(true)).andReturn();
+        assertThat(result.getResponse().getHeader("Location")).isEqualTo(CATALOG + "/" + id(result));
+    }
+
+    @Test
+    void RN05V1OnlyOwnerOrAdminMayEditOrDeactivateService() throws Exception {
+        String path = CATALOG + "/" + offering.getId();
+        mvc.perform(body(put(path).with(as(otherProvider)), servicePayload())).andExpect(status().isForbidden());
+        mvc.perform(delete(path).with(as(otherProvider))).andExpect(status().isForbidden());
+        mvc.perform(body(put(path).with(as(admin)), servicePayload())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.providerId").value(provider.getId()));
+        mvc.perform(delete(path).with(as(provider))).andExpect(status().isNoContent()).andExpect(content().string(""));
+    }
+
+    @Test
+    void RN06V1PermitsProviderAsCustomerAndDistinguishesUnavailableOffers() throws Exception {
+        var payload = new HashMap<>(Map.<String, Object>of("serviceId", offering.getId(), "clientId", stranger.getId()));
+        mvc.perform(body(post(ORDERS).with(as(otherProvider)), payload)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.clientId").value(otherProvider.getId()))
+                .andExpect(jsonPath("$.clientName").value(otherProvider.getFullName()));
+        mvc.perform(body(post(ORDERS).with(as(provider)), payload)).andExpect(status().isConflict());
+        mvc.perform(body(post(ORDERS).with(as(admin)).param("clientId", client.getId().toString()), payload))
+                .andExpect(status().isForbidden());
+        mvc.perform(body(post(ORDERS).with(as(client)), Map.of("serviceId", 999999999))).andExpect(status().isNotFound());
+        offering.setActive(false);
+        offerings.saveAndFlush(offering);
+        mvc.perform(body(post(ORDERS).with(as(client)), payload)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:servicehub:problem:business-rule"));
+    }
+
+    @Test
+    void RN07V1CopiesPriceAndUsesAuthenticatedCustomer() throws Exception {
+        var order = mvc.perform(body(post(ORDERS).with(as(client)),
+                Map.of("serviceId", offering.getId(), "totalPrice", 1, "status", "COMPLETED")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.clientId").value(client.getId())).andExpect(jsonPath("$.totalPrice").value(150))
+                .andReturn();
+        String orderPath = ORDERS + "/" + id(order);
+        assertThat(order.getResponse().getHeader("Location")).isEqualTo(orderPath);
+        mvc.perform(body(put(CATALOG + "/" + offering.getId()).with(as(provider)), servicePayload()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.price").value(160.5));
+        mvc.perform(get(orderPath).with(as(client))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalPrice").value(150));
+    }
+
+    @Test
+    void RN08V1VerifiesActorsSeparatelyFromTransitions() throws Exception {
+        var order = requestRow(ServiceRequestStatus.PENDING, client);
+        String path = ORDERS + "/" + order.getId() + "/status";
+        mvc.perform(body(patch(path).with(as(stranger)), Map.of("status", "COMPLETED"))).andExpect(status().isForbidden());
+        mvc.perform(body(patch(path).with(as(client)), Map.of("status", "ACCEPTED"))).andExpect(status().isForbidden());
+        mvc.perform(body(patch(path).with(as(provider)), Map.of("status", "ACCEPTED"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+        mvc.perform(body(patch(path).with(as(admin)), Map.of("status", "IN_PROGRESS"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+        mvc.perform(body(patch(path).with(as(provider)), Map.of("status", "CANCELLED"))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:servicehub:problem:invalid-transition"));
+        mvc.perform(body(patch(path).with(as(provider)), Map.of("status", "COMPLETED"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(body(patch(path).with(as(provider)), Map.of("status", "PENDING"))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Não é possível mudar de COMPLETED para PENDING."));
+
+        for (var actor : List.of(client, provider, admin)) {
+            var cancellable = requestRow(ServiceRequestStatus.PENDING, client);
+            mvc.perform(body(patch(ORDERS + "/" + cancellable.getId() + "/status").with(as(actor)),
+                    Map.of("status", "CANCELLED"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CANCELLED"));
+        }
+    }
+
+    @Test
+    void RN09V1OnlyCustomerMayReviewCompletedOrderOnceAndTheReviewIsPublic() throws Exception {
+        var pending = requestRow(ServiceRequestStatus.PENDING, otherProvider);
+        var completed = requestRow(ServiceRequestStatus.COMPLETED, otherProvider);
+        var payload = Map.of("rating", 5, "comment", "<b>Excelente</b>",
+                "reviewerId", client.getId(), "requestId", pending.getId());
+        String path = ORDERS + "/" + completed.getId() + "/reviews";
+        mvc.perform(body(post(path).with(as(admin)), payload)).andExpect(status().isForbidden());
+        mvc.perform(body(post(path).with(as(provider)), payload)).andExpect(status().isForbidden());
+        mvc.perform(body(post(path).with(as(stranger)), payload)).andExpect(status().isForbidden());
+        mvc.perform(body(post(ORDERS + "/" + pending.getId() + "/reviews").with(as(otherProvider)), payload))
+                .andExpect(status().isConflict());
+        mvc.perform(body(post(path).with(as(otherProvider)), Map.of("rating", 1.5))).andExpect(status().isBadRequest());
+        var result = mvc.perform(body(post(path).with(as(otherProvider)), payload)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.requestId").value(completed.getId()))
+                .andExpect(jsonPath("$.reviewerId").value(otherProvider.getId()))
+                .andExpect(jsonPath("$.reviewerName").value(otherProvider.getFullName()))
+                .andExpect(jsonPath("$.comment").value("&lt;b&gt;Excelente&lt;/b&gt;")).andReturn();
+        long reviewId = id(result);
+        String reviewPath = "/api/v1/reviews/" + reviewId;
+        assertThat(result.getResponse().getHeader("Location")).isEqualTo(reviewPath);
+        mvc.perform(body(post(path).with(as(otherProvider)), payload)).andExpect(status().isConflict());
+        mvc.perform(get(CATALOG + "/" + offering.getId() + "/reviews")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(reviewId)).andExpect(jsonPath("$.page.totalElements").value(1));
+        mvc.perform(get(reviewPath)).andExpect(status().isOk()).andExpect(jsonPath("$.rating").value(5));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ServiceRequestStatus.class, names = {"PENDING", "ACCEPTED", "IN_PROGRESS"})
+    void RN10V1OpenOrdersBlockBothWaysOfDisablingService(ServiceRequestStatus state) throws Exception {
+        requestRow(state, client);
+        var payload = servicePayload();
+        payload.put("active", false);
+        String path = CATALOG + "/" + offering.getId();
+        mvc.perform(body(put(path).with(as(provider)), payload)).andExpect(status().isConflict());
+        mvc.perform(delete(path).with(as(admin))).andExpect(status().isConflict());
+        assertThat(offerings.findById(offering.getId()).orElseThrow().isActive()).isTrue();
+    }
+
+    @Test
+    void RN12V1InactiveServiceRemainsVisibleToOwnerAndAdminOnly() throws Exception {
+        var payload = servicePayload();
+        String path = CATALOG + "/" + offering.getId();
+        payload.put("active", "false");
+        mvc.perform(body(put(path).with(as(provider)), payload)).andExpect(status().isBadRequest());
+        payload.put("active", false);
+        mvc.perform(body(put(path).with(as(provider)), payload)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        mvc.perform(get(CATALOG).param("providerId", provider.getId().toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
+        mvc.perform(get(path)).andExpect(status().isNotFound());
+        mvc.perform(get(path + "/reviews")).andExpect(status().isNotFound());
+        mvc.perform(get(path).with(as(client))).andExpect(status().isNotFound());
+        mvc.perform(get(path).with(as(provider))).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+        mvc.perform(get(path).with(as(admin))).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+        payload.put("active", true);
+        mvc.perform(body(put(path).with(as(provider)), payload)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(true));
+        mvc.perform(get(path)).andExpect(status().isOk());
+    }
+
+    @Test
+    void RN13V1OrderReadsFilterByAuthenticatedParticipation() throws Exception {
+        var sold = requestRow(ServiceRequestStatus.PENDING, client);
+        var purchasedService = offering(otherProvider, ServiceCategory.ELETRICA, true);
+        var purchased = requestRow(ServiceRequestStatus.ACCEPTED, provider, purchasedService);
+        mvc.perform(get(ORDERS).with(as(provider)).param("role", "client").param("status", "ACCEPTED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(purchased.getId()));
+        mvc.perform(get(ORDERS).with(as(provider)).param("role", "provider")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(sold.getId()));
+        mvc.perform(get(ORDERS).with(as(admin))).andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2));
+        mvc.perform(get(ORDERS + "/" + sold.getId()).with(as(stranger))).andExpect(status().isForbidden());
+        mvc.perform(get(ORDERS + "/" + sold.getId()).with(as(client))).andExpect(status().isOk());
+    }
+
+    @Test
+    void publicV1CatalogFiltersByTitleAndPriceAndClampsRequestedSize() throws Exception {
+        var cheaper = offering(provider, ServiceCategory.LIMPEZA, true);
+        cheaper.setPrice(new BigDecimal("110.00"));
+        offerings.saveAndFlush(cheaper);
+        offering(provider, ServiceCategory.ELETRICA, true);
+        offering(provider, ServiceCategory.LIMPEZA, false);
+        mvc.perform(get(CATALOG).param("providerId", provider.getId().toString()).param("category", "LIMPEZA")
+                .param("minPrice", "105").param("maxPrice", "150").param("q", "SERVIÇO").param("size", "500").param("sort", "price,asc"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(cheaper.getId()))
+                .andExpect(jsonPath("$.content[1].id").value(offering.getId()))
+                .andExpect(jsonPath("$.page.totalElements").value(2)).andExpect(jsonPath("$.page.size").value(100))
+                .andExpect(jsonPath("$.page.number").value(0)).andExpect(jsonPath("$.page.totalPages").value(1));
+        mvc.perform(get(CATALOG).param("q", "%")).andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+        mvc.perform(get(CATALOG).param("sort", "provider.passwordHash,asc")).andExpect(status().isBadRequest());
+        mvc.perform(get(CATALOG).param("category", "NOVA")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("urn:servicehub:problem:validation-error"));
+    }
+
+    @Test
+    void v1ValidatesLimitsAndEscapesFreeTextAtPersistence() throws Exception {
+        var payload = servicePayload();
+        payload.put("title", "Ab");
+        mvc.perform(body(post(CATALOG).with(as(provider)), payload)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("title"));
+        payload.put("title", "Limpeza residencial");
+        payload.put("description", "x".repeat(2001));
+        mvc.perform(body(post(CATALOG).with(as(provider)), payload)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("description"));
+        payload.put("description", "Reparo <simples> & rápido");
+        var result = mvc.perform(body(post(CATALOG).with(as(provider)), payload)).andExpect(status().isCreated()).andReturn();
+        assertThat(offerings.findById(id(result)).orElseThrow().getDescription()).isEqualTo("Reparo &lt;simples&gt; &amp; rápido");
+        mvc.perform(body(post(ORDERS).with(as(client)), Map.of("serviceId", offering.getId(), "notes", "x".repeat(1001))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("notes"));
+        mvc.perform(body(post(ORDERS).with(as(client)), Map.of("serviceId", offering.getId(), "notes", "Chamar <portaria>")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.notes").value("Chamar &lt;portaria&gt;"));
+    }
+
+    @Test
     void newOpenApiOperationsDescribeBearerAndSuccessfulResponses() throws Exception {
-        var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+        var response = mvc.perform(get("/api-docs")).andExpect(status().isOk()).andReturn();
         var doc = json.readTree(response.getResponse().getContentAsString());
         for (var path : List.of("/api/services", "/api/services/{id}", "/api/requests", "/api/requests/{id}", "/api/requests/{id}/status", "/api/reviews", "/api/reviews/{id}")) {
             var operations = doc.path("paths").path(path);
@@ -372,7 +571,10 @@ class BusinessRestIntegrationTests extends JwtTestSupport {
         return offerings.saveAndFlush(service);
     }
     private ServiceRequest requestRow(ServiceRequestStatus state, User owner) {
-        var row = new ServiceRequest(); row.setClient(owner); row.setService(offering); row.setTotalPrice(offering.getPrice());
+        return requestRow(state, owner, offering);
+    }
+    private ServiceRequest requestRow(ServiceRequestStatus state, User owner, ServiceOffering service) {
+        var row = new ServiceRequest(); row.setClient(owner); row.setService(service); row.setTotalPrice(service.getPrice());
         row.setStatus(state); row.setNotes("Informação privada"); return requests.saveAndFlush(row);
     }
     private Review reviewRow(ServiceRequest request) {

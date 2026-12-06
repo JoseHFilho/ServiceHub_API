@@ -54,4 +54,20 @@ class AuthAdmissionWebTests extends JwtTestSupport {
                 .with(request->{request.setRemoteAddr("192.0.2.90");return request;})).andExpect(status().isBadRequest());
         mvc.perform(post("/api/services").contentType("application/json").content("x".repeat(98304))).andExpect(status().isUnauthorized());
     }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void rateLimitAppliesToV1RegistrationAndReturnsProblemDetail() throws Exception {
+        var first = Map.of("fullName", "Pessoa Teste", "email", email(), "password", "Senha123", "role", "PROVIDER");
+        var second = Map.of("fullName", "Pessoa Teste", "email", email(), "password", "Senha123", "role", "CLIENT");
+        String route = "/api/v1/auth/register";
+        mvc.perform(post(route).contentType("application/json").content(json.writeValueAsString(first))
+                .with(request -> { request.setRemoteAddr("192.0.2.81"); return request; }))
+                .andExpect(status().isCreated());
+        mvc.perform(post(route).contentType("application/json").content(json.writeValueAsString(second))
+                .with(request -> { request.setRemoteAddr("192.0.2.81"); return request; }))
+                .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.type").value("urn:servicehub:problem:rate-limit"))
+                .andExpect(jsonPath("$.timestamp").isString());
+    }
 }

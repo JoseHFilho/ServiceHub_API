@@ -20,7 +20,7 @@ public class HelloController {
         return new StatusResponse("OK", "1.0.0", "ServiceHub API está no ar! 🚀");
     }
 
-    @GetMapping("/status")
+    @GetMapping({"/status", "/v1/info"})
     @Operation(summary = "Consultar status da aplicação", description = "Retorna o status e a versão da API em JSON. A saúde do banco pode ser consultada em /actuator/health.")
     @ApiResponse(responseCode = "200", description = "Aplicação disponível")
     public StatusResponse status() {

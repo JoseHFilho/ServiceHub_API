@@ -37,6 +37,8 @@ class ProductionSecurityIntegrationTests extends com.servicehub.JwtTestSupport {
         mvc.perform(get("/api/users").with(httpBasic(admin.getEmail(), "senha123"))).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/users").with(bearer(admin.getEmail(), "senha123"))).andExpect(status().isOk());
         mvc.perform(get("/swagger-ui.html")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/docs")).andExpect(status().is3xxRedirection());
+        mvc.perform(get("/api-docs")).andExpect(status().isOk());
         mvc.perform(get("/api/hello")).andExpect(status().isOk());
         assertThat(springSecurityFilterChain.getFilterChains()).allSatisfy(chain ->
                 assertThat(chain.getFilters()).noneMatch(filter -> filter instanceof BasicAuthenticationFilter));

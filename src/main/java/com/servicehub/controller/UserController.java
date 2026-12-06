@@ -4,6 +4,8 @@ import com.servicehub.model.dto.UserDTO;
 import com.servicehub.model.dto.UserPatchDTO;
 import com.servicehub.model.dto.UserResponse;
 import com.servicehub.exception.ApiError;
+import com.servicehub.security.AccessPolicy;
+import com.servicehub.service.RoleAdministrationService;
 import com.servicehub.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -37,9 +39,13 @@ import java.util.List;
 @ApiResponse(responseCode = "403", description = "Acesso negado", content = @Content(schema = @Schema(implementation = ApiError.class)))
 public class UserController {
     private final UserService userService;
+    private final RoleAdministrationService administration;
+    private final AccessPolicy access;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, RoleAdministrationService administration, AccessPolicy access) {
         this.userService = userService;
+        this.administration = administration;
+        this.access = access;
     }
 
     @PostMapping
@@ -99,6 +105,10 @@ public class UserController {
     @ApiResponse(responseCode = "404", description = "Usuário não encontrado", content = @Content(schema = @Schema(implementation = ApiError.class)))
     @ApiResponse(responseCode = "409", description = "Usuário possui dados vinculados que impedem a exclusão", content = @Content(schema = @Schema(implementation = ApiError.class)))
     public void delete(@Parameter(description = "ID do usuário", example = "1") @Positive @PathVariable Long id) {
-        userService.deleteUser(id);
+        if (access.isAdmin()) {
+            administration.deleteUser(id);
+        } else {
+            userService.deleteUser(id);
+        }
     }
 }

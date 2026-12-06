@@ -6,7 +6,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
 
-/** Uses the signed subject for identity, and the database for current permissions. */
+/** Uses the signed user ID for identity and the database for current permissions. */
 @Component
 public class CurrentUserJwtConverter implements Converter<Jwt, AbstractAuthenticationToken> {
     private final JwtService jwtService;

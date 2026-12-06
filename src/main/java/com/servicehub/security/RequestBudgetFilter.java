@@ -1,13 +1,13 @@
 package com.servicehub.security;
 
-import com.servicehub.exception.ApiError;
+import com.servicehub.exception.RestErrors;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
-import java.time.LocalDateTime;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
@@ -27,7 +27,8 @@ public class RequestBudgetFilter extends OncePerRequestFilter {
     }
     static boolean publicAuthentication(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        return "POST".equals(request.getMethod()) && (path.equals("/api/auth/login") || path.equals("/api/users"));
+        return "POST".equals(request.getMethod()) && (path.equals("/api/auth/login") || path.equals("/api/users")
+                || path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register"));
     }
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
@@ -41,7 +42,7 @@ public class RequestBudgetFilter extends OncePerRequestFilter {
         chain.doFilter(new CachedRequestBody(request, body), response);
     }
     private void reject(HttpServletResponse response, HttpServletRequest request) throws IOException {
-        response.setStatus(413); response.setContentType("application/json"); response.setCharacterEncoding("UTF-8");
-        json.writeValue(response.getOutputStream(), new ApiError(LocalDateTime.now(), 413, "Payload Too Large", "Corpo da requisição excede o limite permitido.", request.getRequestURI()));
+        RestErrors.write(json, request, response, HttpStatus.valueOf(413), "payload-too-large",
+                "Corpo da requisição excede o limite permitido.");
     }
 }
